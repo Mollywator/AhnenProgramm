@@ -679,6 +679,8 @@ html[data-theme="abend"] .scrim{background:rgba(0,0,0,.7)}
   border-bottom:1px dotted currentColor;
 }
 .idlink:hover,.idlink:focus-visible{border-bottom-style:solid}
+/* an entry a finding names that is no longer in the tree, and where it went */
+.idgone{color:var(--ink-3);font-style:italic}
 /* how the report stands, in one line above everything else */
 .pruefstand{
   display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 4px;
@@ -1632,6 +1634,7 @@ const treeTitle = slug => {
 let showLinked = false;
 let locked = false;          // the view is locked: a box opens its sheet, the centre stays
 let spotlight = [];          // ids pointed out in the tree from the Prüfbericht
+let spotPair = false;        // ... as a suspected double entry, or only as named in a finding
 const nearExtra = {schwiegereltern: true, schwiegergross: false, schwager: false,
                    neffen: true, neffenAngeheiratet: false, reihe: 0};
 
@@ -3644,7 +3647,7 @@ function finishDeathCheck(){
    decide, so only there do they count as waiting. */
 function openPairFindings(){
   if(!EDIT) return [];
-  return (DATA.checks || []).filter(c => {
+  return reportChecks().filter(c => {
     const pair = pairOf(c.text);
     return pair && !pairConfirmed(pair);
   });
@@ -3657,7 +3660,7 @@ function updateCheckButton(){
   const btn = document.getElementById("checkBtn");
   if(!btn) return;
   const open = openDeathFindings().length + openPairFindings().length;
-  btn.hidden = !((DATA.checks || []).length || deathFound.size
+  btn.hidden = !(reportChecks().length || deathFound.size
                  || (PAPIERKORB && PAPIERKORB.eintraege.length));
   btn.innerHTML = "Prüfbericht" + (open ? ` <span class="pruefzahl">${open}</span>` : "");
   btn.title = open ? (open === 1 ? "1 Punkt wartet" : open + " Punkte warten") + " auf eine Entscheidung" : "";
@@ -3751,21 +3754,29 @@ const noteTicked = c => !!(EDIT && PRUEFUNG.abgehakt[noteKey(c.text)]);
 function confirmedHTML(){
   if(!EDIT) return "";
   const deaths = [...deathFound.values()].flat().filter(f => f.decided === "geprueft");
-  const pairs = (DATA.checks || []).map(c => [c, pairOf(c.text)]).filter(([, p]) => p && pairConfirmed(p));
-  const notes = (DATA.checks || []).filter(c => !pairOf(c.text) && noteTicked(c));
-  const n = deaths.length + pairs.length + notes.length;
+  const checks = reportChecks();
+  const pairs = checks.map(c => [c, pairOf(c.text)]).filter(([, p]) => p && pairConfirmed(p));
+  const notes = checks.filter(c => !pairOf(c.text, true) && noteTicked(c));
+  // one of the two records gone, and not by merging exactly this pair - that
+  // one is listed under "Zusammengeführt" already
+  const settled = checks.filter(c => pairGone(c) && !mergedAway(pairOf(c.text, true)));
+  const n = deaths.length + pairs.length + notes.length + settled.length;
   if(!n) return "";
   return `<div class="sec"><details${pruefFold.has("abgehakt") ? " open" : ""} data-fold="abgehakt">
     <summary><h3 style="display:inline">Abgehakt · ${n} ${n === 1 ? "Punkt" : "Punkte"}</h3></summary>
     <p class="legend">Angesehen und für richtig befunden. „Rückgängig“ holt einen Punkt zurück in die offene Liste.</p>
     ${notes.map(c => `<div class="check"><span class="tag ${c.kind}">${KIND_LABEL(c.kind)}</span>
-      <div><p>${linkIds(esc(tidyFinding(c.text)))}</p>
+      <div><p>${findingHTML(c)}</p>
         <p class="hintline">Abgehakt – passt so${deDate(PRUEFUNG.abgehakt[noteKey(c.text)].am)}.</p>
-        <div class="acts"><button class="btn" data-note-undo="${noteKey(c.text)}">Rückgängig</button></div></div></div>`).join("")}
+        <div class="acts">${showButton(c)}<button class="btn" data-note-undo="${noteKey(c.text)}">Rückgängig</button></div></div></div>`).join("")}
+    ${settled.map(c => `<div class="check"><span class="tag ${c.kind}">${KIND_LABEL(c.kind)}</span>
+      <div><p>${findingHTML(c)}</p>
+        <p class="hintline">Erledigt – ${esc(goneLine(c))}.</p>
+        <div class="acts">${showButton(c)}</div></div></div>`).join("")}
     ${pairs.map(([c, pair]) => `<div class="check"><span class="tag ${c.kind}">${KIND_LABEL(c.kind)}</span>
-      <div><p>${linkIds(esc(tidyFinding(c.text)))}</p>
+      <div><p>${findingHTML(c)}</p>
         <p class="hintline">Zwei verschiedene Personen – bestätigt${deDate(PRUEFUNG.doppelt[pairKey(pair)].am)}.</p>
-        <div class="acts"><button class="btn" data-pair="${pair.join(" ")}">Beide im Stammbaum zeigen</button>
+        <div class="acts"><button class="btn" data-show="${pair.join(" ")}" data-show-pair="1">Beide im Stammbaum zeigen</button>
           <button class="btn" data-pair-undo="${pairKey(pair)}">Rückgängig</button></div></div></div>`).join("")}
     ${deaths.map(deathRowHTML).join("")}</details></div>`;
 }
@@ -6251,11 +6262,12 @@ const KIND_TEXT = {
 // the visit before
 document.getElementById("checkBtn").addEventListener("click", () => { pruefAsk = ""; openCheckSheet(); });
 function openCheckSheet(){
-  const checks = DATA.checks || [];
-  // a confirmed pair or a ticked finding has moved down to "Abgehakt"
+  const checks = reportChecks();
+  // a confirmed pair or a ticked finding has moved down to "Abgehakt", and so
+  // has a pair of which one record is gone - there is nothing left to decide
   const open = checks.filter(c => {
     const p = pairOf(c.text), raw = pairOf(c.text, true);
-    return !(p && pairConfirmed(p)) && !(raw && mergedAway(raw)) && !(!p && noteTicked(c));
+    return !(p && pairConfirmed(p)) && !(raw && pairGone(c)) && !(!raw && noteTicked(c));
   });
   const order = ["Struktur", "Datum", "Pruefen", "Luecke"];
   const groups = order.filter(k => open.some(c => c.kind === k));
@@ -6267,10 +6279,10 @@ function openCheckSheet(){
       ${open.filter(c => c.kind === k).map(c => {
         const pair = pairOf(c.text);
         return `<div class="check"><span class="tag ${k}">${KIND_LABEL(k)}</span>
-         <div><p>${linkIds(esc(tidyFinding(c.text)))}</p>${!pair && EDIT ? `<div class="acts">${askButton(
+         <div><p>${findingHTML(c)}</p>${!pair ? `<div class="acts">${showButton(c)}${EDIT ? askButton(
            "hinweis|" + noteKey(c.text), "Abhaken – passt so", `data-note-ok="${noteKey(c.text)}"`,
-           ASK_TEXT.hinweis)}</div>` : ""}${pair ? `<div class="acts">
-           <button class="btn" data-pair="${pair.join(" ")}">Beide im Stammbaum zeigen</button>
+           ASK_TEXT.hinweis) : ""}</div>` : ""}${pair ? `<div class="acts">
+           <button class="btn" data-show="${pair.join(" ")}" data-show-pair="1">Beide im Stammbaum zeigen</button>
            ${EDIT ? askButton("paar|" + pairKey(pair), "Passt so – zwei verschiedene Personen",
                               `data-pair-ok="${pairKey(pair)}"`, ASK_TEXT.paar)
                   + `<button class="btn" data-merge="${pair.join(" ")}">Zusammenführen …</button>` : ""}</div>` : ""}</div></div>`;
@@ -6288,7 +6300,8 @@ function openCheckSheet(){
   const count = {
     offen: open.length + found.filter(f => !f.decided).length,
     geprueft: found.filter(f => f.decided === "geprueft").length
-      + checks.filter(c => { const p = pairOf(c.text); return p ? pairConfirmed(p) : noteTicked(c); }).length,
+      + checks.filter(c => { const p = pairOf(c.text, true);
+          return p ? pairGone(c) ? !!EDIT && !mergedAway(p) : pairConfirmed(p) : noteTicked(c); }).length,
     verworfen: found.filter(f => f.decided === "verworfen").length,
     vereint: EDIT ? PAPIERKORB.eintraege.filter(e => !e.rueckgaengig).length : 0,
   };
@@ -6339,11 +6352,18 @@ function openCheckSheet(){
 /* Every person the report names carries their entry number, and the number
    opens their sheet.  Older findings wrote "Person 12" instead of "#12", and a
    tree keeps its findings from the day it was read in, so both are caught. */
-function linkIds(s){
-  return s.replace(/(#|\b(?:Person|Elternteil) )(\d+)\b/g, (m, lead, id) => BY_ID.has(+id)
-    ? (lead === "#" ? "" : lead)
-      + `<button class="idlink" data-open="${id}" title="Personenblatt öffnen">#${id}</button>`
-    : m);
+function linkIds(s, finding){
+  // in a finding, an entry it names that is gone says so instead of standing
+  // there as a dead number
+  const named = finding ? namedIn(s) : [];
+  const button = id => `<button class="idlink" data-open="${id}" title="Personenblatt öffnen">#${id}</button>`;
+  return s.replace(/(#|\b(?:Person|Elternteil) )(\d+)\b/g, (m, lead, id) => {
+    if(BY_ID.has(+id)) return (lead === "#" ? "" : lead) + button(id);
+    const to = whereGone(+id);
+    if(to !== null) return m + ` <span class="idgone">– zusammengeführt in ${button(to)}</span>`;
+    if(named.includes(+id)) return m + ` <span class="idgone">– gibt es nicht mehr</span>`;
+    return m;
+  });
 }
 
 /* The import writes its findings in plain ASCII - "waere", a hyphen for a
@@ -6370,9 +6390,111 @@ function pairOf(text, evenGone){
   // the pair is read from the sentence first and checked after: one of the two
   // merged away must not let the next number in the sentence take its place
   const ids = [...text.matchAll(/#(\d+)/g)].map(m => +m[1]);
-  const pair = /verheiratet/.test(text) ? ids.slice(1, 3) : ids.slice(0, 2);
+  const pair = /\bist mit .*\bund mit .*\bverheiratet\b/.test(text) ? ids.slice(1, 3) : ids.slice(0, 2);
   return pair.length === 2 && pair[0] !== pair[1]
     && (evenGone || pair.every(id => BY_ID.has(id))) ? pair : null;
+}
+
+/* Every entry a finding names.  The import writes a person as "Name (#12)" or
+   "Name (#12, *1704)"; "Kind #99, das im Bericht fehlt" is a number that never
+   was an entry, and is left out. */
+const namedIn = text => [...new Set([...String(text).matchAll(/\(#(\d+)[,)]/g)].map(m => +m[1]))];
+
+/* Where an entry that is gone went: the number it was merged into - followed
+   on, should that one have been merged away later as well - or null when there
+   is no merge to tell of. */
+function whereGone(id){
+  const bin = typeof PAPIERKORB !== "undefined" && PAPIERKORB ? PAPIERKORB.eintraege : [];
+  const seen = new Set();
+  while(!BY_ID.has(id) && !seen.has(id)){
+    seen.add(id);
+    const e = bin.find(x => !x.rueckgaengig && x.entfernt === id);
+    if(!e) return null;
+    id = e.behalten;
+  }
+  return BY_ID.has(id) ? id : null;
+}
+
+/* The findings are a snapshot of the day the tree was read in, and the tree has
+   moved on since.  Two things are settled here, for reading only:
+   - one pair reported twice - "A und B sind dieselbe Person" and, from the
+     spouse's side, "X ist mit A und mit B verheiratet" - is shown once;
+   - "gemeinsam: P" of an older import says what P is to the two. */
+function reportChecks(){
+  const seen = new Set();
+  const all = DATA.checks || [];
+  // the sentence that names the pair as one person is kept, the other dropped
+  const first = all.filter(c => !/\bist mit .*\bund mit .*\bverheiratet\b/.test(c.text))
+    .concat(all.filter(c => /\bist mit .*\bund mit .*\bverheiratet\b/.test(c.text)));
+  const keep = new Set(first.filter(c => {
+    const pair = pairOf(c.text, true);
+    if(!pair || !/dieselbe Person|doppelt erfasst/.test(c.text)) return true;
+    const key = pairKey(pair);
+    if(seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }));
+  return all.filter(c => keep.has(c));
+}
+
+/* "gemeinsam: P" as an older import wrote it, said with the relation P has to
+   the two - from the tree as it stands.  A sentence of the newer kind already
+   says it and is left alone. */
+function kinWords(text){
+  const m = /^(.*\bsind dieselbe Person, zweimal erfasst - )gemeinsam: (.*)\.$/.exec(text);
+  if(!m) return text;
+  const pair = pairOf(text, true) || [];
+  const of = pair.map(id => BY_ID.get(id)).filter(Boolean);
+  if(!of.length) return text;
+  const groups = {parent: [], spouse: [], child: [], other: []};
+  for(const item of m[2].match(/[^,;]+?\(#\d+(?:, \*\d+)?\)/g) || []){
+    const id = +/#(\d+)/.exec(item)[1];
+    const rel = of.some(p => (p.parents || []).includes(id)) ? "parent"
+      : of.some(p => (p.spouses || []).includes(id)) ? "spouse"
+      : of.some(p => (p.children || []).includes(id)) ? "child" : "other";
+    groups[rel].push([id, item.trim()]);
+  }
+  const label = (rel, list) => {
+    const p = BY_ID.get(list[0][0]) || {}, many = list.length > 1;
+    if(rel === "child") return many ? "gemeinsame Kinder" : "gemeinsames Kind";
+    if(rel === "parent") return many ? "gemeinsame Eltern" : MF(p, "gemeinsamer Vater", "gemeinsame Mutter", "gemeinsamer Elternteil");
+    if(rel === "spouse") return many ? "gemeinsame Ehepartner" : MF(p, "gemeinsamer Ehemann", "gemeinsame Ehefrau", "gemeinsamer Ehepartner");
+    return "gemeinsam";
+  };
+  const parts = ["parent", "spouse", "child", "other"].filter(r => groups[r].length)
+    .map(r => label(r, groups[r]) + ": " + groups[r].map(g => g[1]).join(", "));
+  return parts.length ? m[1] + parts.join("; ") + "." : text;
+}
+
+/* The text of a finding as it is shown: respelled, the relation named, and
+   every number a button - or, for an entry that is gone, where it went. */
+const findingHTML = c => linkIds(esc(tidyFinding(kinWords(c.text))), true);
+
+/* A suspected double entry of which one record is gone - merged into another,
+   or taken out - has nothing left to decide.  It is settled, whatever happened. */
+const pairGone = c => {
+  const raw = pairOf(c.text, true);
+  return !!raw && !raw.every(id => BY_ID.has(id));
+};
+
+/* What became of the records of a settled finding, for the line under it. */
+function goneLine(c){
+  return (pairOf(c.text, true) || []).filter(id => !BY_ID.has(id)).map(id => {
+    const to = whereGone(id);
+    return "#" + id + " gibt es nicht mehr" + (to ? " – zusammengeführt in #" + to : "");
+  }).join("; ");
+}
+
+/* Everybody a finding names who is still in the tree - for "Im Stammbaum
+   zeigen".  Somebody merged away is looked for where they went. */
+const shownOf = c => [...new Set(namedIn(c.text).map(id => BY_ID.has(id) ? id : whereGone(id))
+  .filter(id => id !== null))];
+
+function showButton(c){
+  const ids = shownOf(c);
+  if(!ids.length) return "";
+  return `<button class="btn" data-show="${ids.join(" ")}">${ids.length === 1 ? "Im Stammbaum zeigen"
+    : ids.length === 2 ? "Beide im Stammbaum zeigen" : "Alle " + ids.length + " im Stammbaum zeigen"}</button>`;
 }
 
 /* Both entries pointed out in the tree exactly as it stands.  Nothing is laid
@@ -6382,12 +6504,13 @@ function pairOf(text, evenGone){
    an arrow at the edge of the picture.  When this view does not draw one of
    them at all, the whole tree is shown at once - nobody can compare two entries
    of which only one is on the screen. */
-function showPair(ids){
+function showPair(ids, asPair){
   ids = ids.filter(id => BY_ID.has(id));
-  if(ids.length < 2) return;
+  if(!ids.length || (asPair && ids.length < 2)) return;
   closeSheet();
   if(document.getElementById("scrim")) return;       // unsaved form: stays open
   spotlight = ids;
+  spotPair = !!asPair && ids.length === 2;
   if(ids.every(id => stageSet().has(id))) markSpot();
   else showWholeTree();
 }
@@ -6472,22 +6595,22 @@ function renderSpotbar(){
   if(!spotlight.length){ bar.innerHTML = ""; return; }
   const drawn = id => document.querySelector('#plane .box[data-person="' + id + '"]');
   const missing = spotlight.filter(id => !drawn(id));
-  bar.innerHTML = `<span>Doppelt erfasst?</span>`
+  bar.innerHTML = `<span>${spotPair ? "Doppelt erfasst?" : "Im Prüfbericht genannt:"}</span>`
     + spotlight.map(id => `<button class="plink" style="padding:1px 7px;font-size:14px" data-open="${id}"
-        title="Personenblatt öffnen">#${id} ${esc(BY_ID.get(id).name || "")}</button>`).join("<span>und</span>")
+        title="Personenblatt öffnen">#${id} ${esc(BY_ID.get(id).name || "")}</button>`).join(spotPair ? "<span>und</span>" : "")
     + spotlight.filter(id => drawn(id)).map(id =>
         `<button class="btn" data-spot-go="${id}" title="Bild dorthin schieben">Zu #${id}</button>`).join("")
     + (missing.length ? `<span class="spot-todo-text">${missing.map(id => "#" + id).join(" und ")}
         ${missing.length > 1 ? "sind" : "ist"} in dieser Ansicht nicht zu sehen</span>
         <button class="btn spot-todo" data-spot="alle">⚠ Ganzen Baum zeigen</button>` : "")
-    + (EDIT ? `<button class="btn" data-merge="${spotlight.join(" ")}">Zusammenführen …</button>` : "")
+    + (EDIT && spotPair ? `<button class="btn" data-merge="${spotlight.join(" ")}">Zusammenführen …</button>` : "")
     + `<button class="btn" data-spot="report">Prüfbericht</button>`
     + `<button class="btn iconbtn" data-spot="off" aria-label="Markierung beenden" title="Markierung beenden">×</button>`;
 }
 
 document.addEventListener("click", e => {
-  const pair = e.target.closest("[data-pair]");
-  if(pair){ showPair(pair.dataset.pair.split(" ").map(Number)); return; }
+  const show = e.target.closest("[data-show]");
+  if(show){ showPair(show.dataset.show.split(" ").map(Number), !!show.dataset.showPair); return; }
   const go = e.target.closest("[data-spot-go]");
   if(go){ goToSpot(+go.dataset.spotGo); return; }
   const spot = e.target.closest("[data-spot]");
