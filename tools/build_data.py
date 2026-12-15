@@ -931,20 +931,39 @@ def main() -> None:
         if key:
             buckets_dupe[key].append(pid)
 
-    def shared_kin(a: dict, b: dict) -> set:
-        return (set(a["spouses"]) & set(b["spouses"])
-                | set(a["parents"]) & set(b["parents"])
-                | set(a["children"]) & set(b["children"]))
+    def shared_kin(a: dict, b: dict) -> list[str]:
+        """What the two records share, each named by its relation - "gemeinsam:
+        X" alone left the reader guessing why three people stand in one line."""
+        parts = []
+        for key, word in (("parents", "parent"), ("spouses", "spouse"), ("children", "child")):
+            shared = sorted(set(a[key]) & set(b[key]))
+            if shared:
+                parts.append("%s: %s" % (kin_label(word, shared), ", ".join(who(s) for s in shared)))
+        return parts
 
+    def kin_label(word: str, ids: list[int]) -> str:
+        if word == "child":
+            return "gemeinsame Kinder" if len(ids) > 1 else "gemeinsames Kind"
+        sexes = {people[i]["sex"] for i in ids}
+        sex = sexes.pop() if len(sexes) == 1 else None
+        if word == "parent":
+            if len(ids) > 1:
+                return "gemeinsame Eltern"
+            return {"w": "gemeinsame Mutter", "m": "gemeinsamer Vater"}.get(sex, "gemeinsamer Elternteil")
+        if len(ids) > 1:
+            return "gemeinsame Ehepartner"
+        return {"w": "gemeinsame Ehefrau", "m": "gemeinsamer Ehemann"}.get(sex, "gemeinsamer Ehepartner")
+
+    named_once: set[tuple[int, int]] = set()
     for ids in sorted(buckets_dupe.values()):
         for i, first in enumerate(ids):
             for second in ids[i + 1:]:
                 a, b = people[first], people[second]
                 shared = shared_kin(a, b)
                 if shared:
-                    note("Struktur", "%s und %s sind dieselbe Person, zweimal erfasst - "
-                                     "gemeinsam: %s."
-                         % (who(first), who(second), ", ".join(who(s) for s in sorted(shared))))
+                    named_once.add((first, second))
+                    note("Struktur", "%s und %s sind dieselbe Person, zweimal erfasst - %s."
+                         % (who(first), who(second), "; ".join(shared)))
                 elif not a["parents"] and not b["parents"]:
                     note("Pruefen", "%s und %s: gleicher Name und Jahrgang, beide ohne Eltern "
                                     "im Bericht - moeglicherweise dieselbe Person."
@@ -954,15 +973,21 @@ def main() -> None:
                                     "Angehoerige - vermutlich zwei verschiedene Personen."
                          % (who(first), who(second)))
 
-    # a partner recorded twice shows up as two near identical spouses
+    # A partner recorded twice shows up as two near identical spouses.  Mostly
+    # the check above has named that pair already - they share the spouse - and
+    # a second sentence about it from the spouse's side only left two findings
+    # about one pair, one of them without buttons.  It speaks only where the
+    # spouse link runs one way and the check above could not see it.
     for pid, person in sorted(people.items()):
         spouses = [s for s in person["spouses"] if s in people]
         for i, first in enumerate(spouses):
             for second in spouses[i + 1:]:
-                if dupe_key(people[first]) and dupe_key(people[first]) == dupe_key(people[second]):
-                    note("Struktur", "%s ist mit %s und mit %s verheiratet - das ist "
-                                     "vermutlich derselbe Mensch, doppelt erfasst."
-                         % (who(pid), who(first), who(second)))
+                if (dupe_key(people[first]) and dupe_key(people[first]) == dupe_key(people[second])
+                        and (min(first, second), max(first, second)) not in named_once):
+                    named_once.add((min(first, second), max(first, second)))
+                    note("Struktur", "%s und %s sind dieselbe Person, zweimal erfasst - "
+                                     "beide mit %s verheiratet."
+                         % (who(first), who(second), who(pid)))
 
     # 6. the report's own relationship labels versus the extracted parent links
     # The report's own labels are all measured from its main person, so the

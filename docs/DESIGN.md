@@ -84,7 +84,20 @@ marked box outside the picture gets an arrow at the edge (`updateSpotArrows`,
 redrawn from `paint`); clicking it only pans there. When the current view does
 not draw one of the two at all, the page switches to the whole tree by itself
 (`showWholeTree`) - two entries of which only one is on the screen cannot be
-compared.
+compared. Every other finding that names people gets *Im Stammbaum zeigen* for
+all of them (`showButton`); the bar then says "Im Prüfbericht genannt" and
+offers no merge.
+
+The findings are a snapshot of the day the tree was read in, and the tree moves
+on. So the page reads them against the tree as it stands (`reportChecks`,
+`findingHTML`): a number that was merged away says where it went ("#66 –
+zusammengeführt in #34", `whereGone`), one that is gone otherwise says so; a
+duplicate finding of which one record is gone has nothing left to decide and
+moves to *Abgehakt* as *Erledigt*; one pair reported twice - as "dieselbe
+Person" and, from the spouse's side, as "ist mit A und mit B verheiratet" - is
+shown once; and an older "gemeinsam: P" is said with P's relation to the two
+(`kinWords`) - "gemeinsame Mutter", "gemeinsamer Ehemann", "gemeinsames Kind",
+which is what `build_data.py` now writes itself.
 
 ### Merging two entries
 

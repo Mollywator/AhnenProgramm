@@ -44,6 +44,9 @@ FAELLE_PAAR = [
     # #66 merged away: the next number in the sentence must not take its place
     ("Ilvi Feldkamp (#12, *1704) und Ilvi Feldkamp (#66, *1704) sind dieselbe Person, "
      "zweimal erfasst - gemeinsam: Zorbas Quendel (#5).", None),
+    # the newer sentence names the spouse last - still the first two numbers
+    ("Ilvi Feldkamp (#12) und Ilvi Feldkamp (#34) sind dieselbe Person, zweimal erfasst "
+     "- beide mit Zorbas Quendel (#5) verheiratet.", [12, 34]),
 ]
 
 
@@ -63,8 +66,10 @@ class TestSeite(unittest.TestCase):
 
     def test_jede_nummer_ist_ein_knopf(self):
         code = "\n".join([
-            "const BY_ID = new Map([[5, {}], [12, {}]]);",
-            teil(self.s, r"function linkIds\(s\)\{.*?\n\}"),
+            "const BY_ID = new Map([[5, {}], [12, {}]]); var PAPIERKORB = {eintraege: []};",
+            teil(self.s, r"const namedIn = text => [^\n]*;"),
+            teil(self.s, r"function whereGone\(id\)\{.*?\n\}"),
+            teil(self.s, r"function linkIds\(s, finding\)\{.*?\n\}"),
             "console.log(JSON.stringify([",
             "  linkIds('Zorbas (#5) und Ilvi (#12)'),",
             "  linkIds('Person 12 (Ilvi): Erzaehltext'),",
@@ -112,7 +117,7 @@ class TestSeite(unittest.TestCase):
         self.assertIn("Fuehrtmann-Waerenbach", name, "ein Name wird nie umgeschrieben")
         f = teil(self.s, r"function openCheckSheet\(\)\{.*?\n\}")
         self.assertIn("pairOf(c.text)", f, "gelesen wird der Satz, wie er gespeichert ist")
-        self.assertIn("linkIds(esc(tidyFinding(c.text)))", f)
+        self.assertIn("findingHTML(c)", f)
 
     def test_die_zahl_am_knopf_zaehlt_was_auf_eine_entscheidung_wartet(self):
         knopf = teil(self.s, r"function updateCheckButton\(\)\{.*?\n\}")
@@ -125,6 +130,7 @@ class TestSeite(unittest.TestCase):
             teil(self.s, r"function pairConfirmed\(pair\)\{.*?\n\}"),
             teil(self.s, r"function pairOf\(text, evenGone\)\{.*?\n\}"),
             teil(self.s, r"function openPairFindings\(\)\{.*?\n\}"),
+            "const reportChecks = () => DATA.checks;",
             "const DATA = {checks: " + json.dumps([{"text": f[0]} for f in FAELLE_PAAR]) + "};",
             "var EDIT = null; const out = [openPairFindings().length];",
             "EDIT = {}; out.push(openPairFindings().length);",
@@ -132,7 +138,7 @@ class TestSeite(unittest.TestCase):
             "out.push(openPairFindings().length);",
             "console.log(JSON.stringify(out));",
         ])
-        self.assertEqual(self.lauf(code), [0, 3, 0],
+        self.assertEqual(self.lauf(code), [0, 4, 0],
                          "nur im Programm, und nur solange niemand entschieden hat")
 
     def test_neu_zeichnen_ersetzt_nur_den_inhalt(self):
@@ -168,7 +174,7 @@ class TestSeite(unittest.TestCase):
     def test_beide_werden_markiert_ohne_den_baum_umzubauen(self):
         self.assertIn('spotlight.includes(id) ? " spot"',
                       teil(self.s, r"function boxHTML\(id, x, y, classes, tag\)\{.*?\n\}"))
-        show = teil(self.s, r"function showPair\(ids\)\{.*?\n\}")
+        show = teil(self.s, r"function showPair\(ids, asPair\)\{.*?\n\}")
         for verboten in ("setMode", "centre =", "renderTree", "view.scale", "view.x"):
             self.assertNotIn(verboten, show, "markieren darf den Baum nicht verschieben")
         self.assertNotIn("fitSpot", self.s)
@@ -292,7 +298,7 @@ class TestBestaetigung(unittest.TestCase):
         self.assertRegex(a, r"^[0-9a-z]{1,16}$", "passt zu pruefung.bereinigen")
 
     def test_fehlt_einer_kommt_der_ganze_baum_von_selbst(self):
-        show = teil(self.s, r"function showPair\(ids\)\{.*?\n\}")
+        show = teil(self.s, r"function showPair\(ids, asPair\)\{.*?\n\}")
         self.assertIn("showWholeTree()", show)
 
     def test_gleich_ist_was_gleich_aussieht(self):
@@ -328,6 +334,94 @@ class TestBestaetigung(unittest.TestCase):
         for wert in ("behalten", "entfernt", "beide"):
             self.assertIn('"' + wert + '", "Alles', merge)
         self.assertIn("data-merge-all", merge)
+
+
+class TestVeralteteBefunde(unittest.TestCase):
+    """Issue 9: the findings are a snapshot of the import, the tree moves on."""
+
+    def setUp(self):
+        self.s = vorlage()
+
+    lauf = TestSeite.lauf
+
+    def kopf(self, korb="[]"):
+        s = self.s
+        return "\n".join([
+            "const esc = x => String(x);",
+            "const MF = (p, m, w, u) => p.sex === 'w' ? w : p.sex === 'm' ? m : (u || m + '/' + w);",
+            "const BY_ID = new Map([",
+            "  [5, {sex: 'm', spouses: [12], children: [], parents: []}],",
+            "  [7, {sex: 'w', spouses: [], children: [12, 34], parents: []}],",
+            "  [12, {name: 'Ilvi', parents: [7], spouses: [5], children: []}],",
+            "  [34, {name: 'Ilvi', parents: [7], spouses: [], children: []}],",
+            "]);",
+            "var EDIT = {}; var PAPIERKORB = {eintraege: " + korb + "};",
+            teil(s, r"const pairKey = pair => [^\n]*;"),
+            teil(s, r"function pairOf\(text, evenGone\)\{.*?\n\}"),
+            teil(s, r"const namedIn = text => [^\n]*;"),
+            teil(s, r"function whereGone\(id\)\{.*?\n\}"),
+            teil(s, r"function reportChecks\(\)\{.*?\n\}"),
+            teil(s, r"function kinWords\(text\)\{.*?\n\}"),
+            teil(s, r"function linkIds\(s, finding\)\{.*?\n\}"),
+            teil(s, r"const pairGone = c => \{.*?\n\};"),
+            teil(s, r"function goneLine\(c\)\{.*?\n\}"),
+            teil(s, r"const shownOf = c => [^\n]*\n[^\n]*;"),
+        ])
+
+    def test_eine_verschwundene_nummer_sagt_wohin(self):
+        korb = '[{"entfernt": 66, "behalten": 34}]'
+        code = "\n".join([self.kopf(korb),
+            "const satz = 'Ilvi (#12, *1704) und Ilvi (#66, *1704) sind dieselbe Person, zweimal erfasst.';",
+            "const weg = 'Ilvi (#12, *1704) und Ilvi (#77, *1704) sind dieselbe Person, zweimal erfasst.';",
+            "console.log(JSON.stringify([linkIds(satz, true), linkIds(weg, true),",
+            "  linkIds('Kind #99 fehlt', true), pairGone({text: satz}), goneLine({text: satz}),",
+            "  goneLine({text: weg}), shownOf({text: satz})]));",
+        ])
+        verschmolzen, geloescht, fremd, erledigt, zeile, zeile2, zeigen = self.lauf(code)
+        self.assertIn('zusammengeführt in <button class="idlink" data-open="34"', verschmolzen)
+        self.assertIn("#77 <span class=\"idgone\">– gibt es nicht mehr", geloescht)
+        self.assertEqual(fremd, "Kind #99 fehlt", "eine Nummer, die nie ein Eintrag war, bleibt Text")
+        self.assertTrue(erledigt)
+        self.assertEqual(zeile, "#66 gibt es nicht mehr – zusammengeführt in #34")
+        self.assertEqual(zeile2, "#77 gibt es nicht mehr")
+        self.assertEqual(zeigen, [12, 34])
+
+    def test_ein_paar_wird_nur_einmal_gemeldet(self):
+        checks = [
+            {"text": "Zorbas (#5) ist mit Ilvi (#12) und mit Ilvi (#34) verheiratet - das ist "
+                     "vermutlich derselbe Mensch, doppelt erfasst."},
+            {"text": "Ilvi (#12, *1704) und Ilvi (#34, *1704) sind dieselbe Person, zweimal "
+                     "erfasst - gemeinsam: Zorbas (#5), Mutter (#7)."},
+            {"text": "Zorbas (#5): Lebensalter 106 Jahre (1700-1806)."},
+        ]
+        code = "\n".join([self.kopf(),
+            "const DATA = {checks: " + json.dumps(checks) + "};",
+            "console.log(JSON.stringify(reportChecks().map(c => c.text)));",
+        ])
+        ist = self.lauf(code)
+        self.assertEqual(ist, [checks[1]["text"], checks[2]["text"]],
+                         "der Satz von der Seite des Ehepartners faellt weg, die Reihenfolge bleibt")
+
+    def test_gemeinsam_sagt_was_gemeinsam_ist(self):
+        code = "\n".join([self.kopf(),
+            "console.log(JSON.stringify([",
+            "  kinWords('Ilvi (#12, *1704) und Ilvi (#34, *1704) sind dieselbe Person, zweimal erfasst "
+            "- gemeinsam: Zorbas (#5), Mutter (#7, *1680).'),",
+            "  kinWords('Zorbas (#5): Lebensalter 106 Jahre (1700-1806).'),",
+            "]));",
+        ])
+        alt, anderes = self.lauf(code)
+        self.assertTrue(alt.endswith("erfasst - gemeinsame Mutter: Mutter (#7, *1680); "
+                                     "gemeinsamer Ehemann: Zorbas (#5)."), alt)
+        self.assertEqual(anderes, "Zorbas (#5): Lebensalter 106 Jahre (1700-1806).")
+
+    def test_jeder_befund_mit_personen_hat_einen_zeigen_knopf(self):
+        f = teil(self.s, r"function openCheckSheet\(\)\{.*?\n\}")
+        self.assertIn("showButton(c)", f)
+        self.assertIn("pairGone(c)", f, "ein Paar mit verschwundenem Eintrag ist erledigt")
+        self.assertIn("settled", teil(self.s, r"function confirmedHTML\(\)\{.*?\n\}"))
+        bar = teil(self.s, r"function renderSpotbar\(\)\{.*?\n\}")
+        self.assertIn("EDIT && spotPair", bar, "zusammenfuehren nur bei einem Paar")
 
 
 if __name__ == "__main__":

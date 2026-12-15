@@ -103,7 +103,7 @@ class TestZusammenfuehren(unittest.TestCase):
             person(20, "Hedda Quendel", sex="w", parents=[3], parent_kind={"3": "step"}),
             person(21, "Ole Grumbach", sex="m", parents=[6, 7]),
             # an entry the PDF gave both numbers of the same mother
-            person(22, "Tjark Grumbach", sex="m", parents=[3, 6, 7], parent_kind={"6": "blood"}),
+            person(22, "Person 1 Grumbach", sex="m", parents=[3, 6, 7], parent_kind={"6": "blood"}),
         ]
         person_lib.normalise_links(tree["people"])
         original = copy.deepcopy(tree)
